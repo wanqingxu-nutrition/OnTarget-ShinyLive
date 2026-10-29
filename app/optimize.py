@@ -101,11 +101,9 @@ ADEQUACY_KEYS_FOR_NAME = {
 DISPLAY_TRIM_G = 0.02
 
 # Smallest amount the optimizer gives a food it counts toward HDB diversity.
-# The rule itself has NO minimum (any chosen food counts; see
-# data.HDB_MIN_ITEM_GRAMS = 0), but the MILP needs a positive floor to mean
-# "chosen" — at 0 it could count a food while giving it 0 g. 1 g is the smallest
-# amount that still appears as a food in the cart, which rounds to whole grams.
-OPT_SELECTED_MIN_G = 1.0
+# Must match data.HDB_MIN_ITEM_GRAMS, or the optimizer and the scorer disagree
+# about whether a group's diversity is met.
+OPT_SELECTED_MIN_G = float(data.HDB_MIN_ITEM_GRAMS)
 
 
 def _build_density_coefficients(catalog, calorie_target: float):
