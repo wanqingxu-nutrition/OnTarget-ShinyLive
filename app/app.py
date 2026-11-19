@@ -493,6 +493,18 @@ h1.app-title { font-size: 2.1rem; font-weight: 700; margin: 0 0 0.6rem 0; }
    scroll; hidden also keeps a stale scrollbar from reserving a strip of grey
    under each of the three comparison charts. */
 .chart-wrap { overflow-x: hidden; max-width: 100%; }
+/* The three comparison charts. A plain CSS grid, not ui.layout_columns: bslib
+   applies layout_columns' column widths with JavaScript after the row is
+   inserted, so for a moment the row is laid out as 2 columns. Plotly measures
+   its box in that moment, draws each chart ~50% too wide, and CHART_FIT_JS then
+   shrinks it — a visible jump to the right and back on every quantity change.
+   CSS has the final widths the instant the row exists. The breakpoint matches
+   the one layout_columns used, so phones still get one chart per row. */
+.cmp-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 1.5rem; margin-bottom: 1rem; }
+@media (max-width: 767.98px) {
+  .cmp-grid { grid-template-columns: minmax(0, 1fr); }
+}
 body { overflow-x: hidden; }
 
 /* Phone: the comparison columns stack and each chart gets the full width. */
@@ -668,6 +680,34 @@ def server(input, output, session):
                             selected="", multiple=False),
         )
 
+    def _typed_diet() -> tuple[dict[str, float], set[str]]:
+        """The diet with every gram box's current value folded in.
+
+        A typed amount lives only in its input box until something writes it back.
+        Adding or removing a food rebuilds every box from `diet`, so anything not
+        folded in first is lost — every amount typed so far snaps back to the
+        value the food was added with. A box still showing a solver amount keeps
+        the exact amount (see `active`); a box the user changed stops being a
+        solver amount.
+        """
+        with reactive.isolate():
+            cur = dict(diet())
+            sf = set(solver_foods())
+            out = {}
+            for name, exact in cur.items():
+                exact = float(exact)
+                shown = float(int(exact + 0.5)) if name in sf else exact
+                try:
+                    typed = float(input[f"g_{slug(name)}"]() or 0.0)
+                except Exception:
+                    typed = shown
+                if abs(typed - shown) <= 1e-9:
+                    out[name] = exact
+                else:
+                    out[name] = typed
+                    sf.discard(name)
+        return out, sf
+
     @reactive.effect
     @reactive.event(input.add)
     def _add():
@@ -677,9 +717,7 @@ def server(input, output, session):
             pick = ""
         if not pick:
             return
-        with reactive.isolate():
-            cur = dict(diet())
-            sf = set(solver_foods())
+        cur, sf = _typed_diet()
         # New foods start at 0 g and go to the TOP of the food cart list.
         diet.set({pick: 0.0, **{k: v for k, v in cur.items() if k != pick}})
         sf.discard(pick)
@@ -698,9 +736,7 @@ def server(input, output, session):
         picker_nonce.set(picker_nonce.get() + 1)
 
     def _remove(name: str):
-        with reactive.isolate():
-            cur = dict(diet())
-            sf = set(solver_foods())
+        cur, sf = _typed_diet()     # removing one food must not reset the others
         cur.pop(name, None)
         sf.discard(name)
         diet.set(cur)
@@ -913,7 +949,7 @@ def server(input, output, session):
             out += [ui.HTML('<hr class="rule">'),
                     section_title("Comparison across Criteria"),
                     ontarget_note(),
-                    ui.layout_columns(*cols, col_widths=[4, 4, 4])]
+                    ui.tags.div(*cols, class_="cmp-grid")]
 
         if show["chk_cal"]:
             out += [ui.HTML('<hr class="rule">'), section_title("Calories"),
