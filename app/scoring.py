@@ -96,8 +96,10 @@ def nutrient_adequacy(totals: dict[str, float], dri: dict[str, tuple],
 def per100g_components(catalog: pd.DataFrame) -> dict[str, np.ndarray]:
     """Return per-100g HEI component arrays derived from raw FPED columns.
 
-    Treats V_LEGUMES as contributing to BOTH veg AND protein columns
-    (per-food simplification of the HEI conditional rule — see QUESTIONS.md).
+    Legumes count in all four legume-bearing components, as in HEI-2015/2020:
+    in cup-equivalents (V_LEGUMES) toward Total Vegetables and Greens & Beans,
+    and in ounce-equivalents (PF_LEGUMES) toward Total Protein and Seafood &
+    Plant Protein.
     """
     f_total   = catalog["F_TOTAL"].to_numpy(dtype=float)
     f_juice   = catalog["F_JUICE"].to_numpy(dtype=float)
@@ -122,7 +124,12 @@ def per100g_components(catalog: pd.DataFrame) -> dict[str, np.ndarray]:
         "wg": g_whole,
         "rg": g_refined,
         "da": d_total,
-        "tp": pf_total + v_legumes,
+        # Legumes count toward protein in OUNCE-equivalents (PF_LEGUMES), like
+        # the oz-eq standard they are scored against. V_LEGUMES is the same beans
+        # in CUP-equivalents (PF_LEGUMES = 4 x V_LEGUMES) and belongs only in the
+        # two vegetable components above. PF_TOTAL excludes legumes, so adding
+        # them does not double count.
+        "tp": pf_total + pf_legumes,
         "sp": pf_seafd_hi + pf_seafd_low + pf_soy + pf_nutsds + pf_legumes,
     }
 
