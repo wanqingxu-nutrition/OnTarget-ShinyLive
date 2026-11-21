@@ -28,7 +28,7 @@ HEI-2020 components are derived from raw FPED columns per the official methodolo
   Whole Grains     = G_WHOLE
   Refined Grains   = G_REFINED
   Dairy            = D_TOTAL
-  Total Protein    = PF_TOTAL + PF_LEGUMES      
+  Total Protein    = PF_TOTAL + V_LEGUMES       
   Seafood & Plant  = PF_SEAFD_HI + PF_SEAFD_LOW + PF_SOY + PF_NUTSDS + PF_LEGUMES
 
 Added Sugars unit conversion uses the standard USDA FPED constant 1 tsp eq = 4.2 g sugar.
