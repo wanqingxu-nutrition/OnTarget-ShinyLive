@@ -497,12 +497,10 @@ HDB_TARGET_KCAL = {
 }
 HDB_KCAL_TOTAL = sum(HDB_TARGET_KCAL.values())  # 2330 = 1160+110+160+300+300+300
 
-# Diversity rule: a food counts as one of its group's distinct items only if it
-# supplies at least this many grams. Without a floor the optimizer satisfies a
-# group's item count with token amounts — 1 g of banana — which is not a food
-# anyone eats. Scoring and the optimizer must agree on this number, so
-# optimize.OPT_SELECTED_MIN_G is kept equal to it.
-HDB_MIN_ITEM_GRAMS = 5.0
+# Diversity rule: any food in the diet (more than 0 g) counts as one of its
+# group's distinct items. There is no minimum weight. The optimizer, which
+# cannot express "strictly above 0", uses optimize.OPT_SELECTED_MIN_G instead.
+HDB_MIN_ITEM_GRAMS = 0.0
 
 # Minimum number of distinct food items required per group (diet diversity).
 HDB_MIN_ITEMS = {

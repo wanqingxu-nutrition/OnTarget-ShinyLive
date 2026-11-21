@@ -100,16 +100,17 @@ ADEQUACY_KEYS_FOR_NAME = {
 # anything ≥ 0.02 g is shown so small but real linear contributions stay visible.
 DISPLAY_TRIM_G = 0.02
 
-# Smallest amount the optimizer gives a food it counts toward HDB diversity.
-# Must match data.HDB_MIN_ITEM_GRAMS, or the optimizer and the scorer disagree
-# about whether a group's diversity is met.
-OPT_SELECTED_MIN_G = float(data.HDB_MIN_ITEM_GRAMS)
+# The scorer counts any food above 0 g toward HDB diversity
+# (data.HDB_MIN_ITEM_GRAMS = 0), but the MILP needs a positive floor to mean
+# "this food is in the diet". 0.1 g is the smallest amount the food table shows
+# as non-zero, so it stands in for "more than nothing", not a serving size.
+OPT_SELECTED_MIN_G = 0.1
 
-# Smallest amount of ANY food the optimizer may put in a diet. A food is either
-# left out or given at least this much, never a token 1-2 g that no one would
-# eat. Implemented with one binary per food (see _append_min_serving), so every
-# solve becomes a MILP. Set to 0.0 to switch the rule off.
-MIN_SERVING_G = 5.0
+# Minimum weight for ANY food the optimizer uses. 0.0 = no minimum: a food may
+# enter the diet at whatever weight is cheapest. A positive value would force
+# every food to be either absent or at least that many grams (one binary per
+# food, see _append_min_serving).
+MIN_SERVING_G = 0.0
 
 
 def _append_min_serving(*, c, A_ub, b_ub, A_eq, lb, ub, integrality, n,
