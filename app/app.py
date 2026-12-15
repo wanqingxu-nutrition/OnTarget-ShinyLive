@@ -365,6 +365,32 @@ CHART_FIT_JS = r"""
       if (w.getAttribute('data-fit') === 'round') {
         var h = w.clientHeight;
         if (h && Math.abs(d._fullLayout.height - h) >= 1) upd.height = h;
+        // In a narrow column (three charts across inside an embedded frame)
+        // the labels, margins and dots shrink with the chart, so the circle
+        // keeps most of the space and no label is cut off at the edge.
+        var small = target < 300;
+        var side = small ? 52 : 55, tb = small ? 28 : 30, fs = small ? 7 : 8;
+        var m = d._fullLayout.margin || {};
+        if (m.l !== side || m.r !== side || m.t !== tb || m.b !== tb) {
+          upd['margin.l'] = side; upd['margin.r'] = side;
+          upd['margin.t'] = tb;   upd['margin.b'] = tb;
+        }
+        var pf = d._fullLayout.polar && d._fullLayout.polar.angularaxis.tickfont;
+        if (pf && pf.size !== fs) upd['polar.angularaxis.tickfont.size'] = fs;
+        var dot = small ? 8 : 12;
+        if ((d.__dot || 12) !== dot) {
+          d.__dot = dot;
+          // Small chart: the "(5pt)" part of an HEI label goes on a line of
+          // its own, so neighbouring labels at the top do not run together.
+          var tr = d.data && d.data[0];
+          if (tr && !d.__theta) d.__theta = tr.theta.slice();
+          var theta = !d.__theta ? null : (small
+            ? d.__theta.map(function (t) { return String(t).replace(' (', '<br>('); })
+            : d.__theta);
+          var st = {'marker.size': dot};
+          if (theta) st.theta = [theta];
+          try { Plotly.restyle(d, st); } catch (e) { }
+        }
       }
       if (!Object.keys(upd).length) return;
       // An explicit width, rather than Plotly's own re-measure, so the chart
@@ -532,7 +558,8 @@ h1.app-title { font-size: 2.1rem; font-weight: 700; margin: 0 0 0.6rem 0; }
 /* One row of the food cart: the gram box and its remove button. */
 .gram-row { align-items: end; margin-bottom: 0.1rem; }
 .gram-row .form-group, .gram-row .shiny-input-container { margin-bottom: 0.25rem; }
-.cmp-head { min-height: 4.6em; color: #000; line-height: 1.5; }
+.cmp-head { min-height: var(--cmp-head-min, 4.6em); color: #000;
+            line-height: 1.5; margin-top: var(--cmp-head-gap, 0); }
 /* A chart is resized to its own box (see CHART_FIT_JS), so it never needs to
    scroll; hidden also keeps a stale scrollbar from reserving a strip of grey
    under each of the three comparison charts. */
@@ -549,21 +576,40 @@ h1.app-title { font-size: 2.1rem; font-weight: 700; margin: 0 0 0.6rem 0; }
    space is already the right size before the chart is drawn and nothing below
    it moves when the charts are redrawn. */
 .cmp-col { container-type: inline-size; min-width: 0; }
-.chart-wrap[data-fit="round"] { height: clamp(320px, 80cqw, 520px);
-                                overflow: hidden; }
+.chart-wrap[data-fit="round"] {
+  /* About square in a narrow column, 320 px in a normal one, taller when a
+     chart has the whole row. */
+  height: clamp(200px, max(min(100cqw, 320px), 80cqw), 520px);
+  overflow: hidden; }
+/* The title and score above each chart shrink with their column, so they stay
+   on their own lines and line up across the three charts. */
+.cmp-col .cmp-head { font-size: clamp(0.72rem, 5.4cqw, 1rem); }
 .chart-wrap[data-fit="round"] > div { height: 100%; }
 .cmp-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
             gap: 1.5rem; margin-bottom: 1rem; }
-/* Three charts side by side need about 300 px each to be readable. When the
-   space they share is narrower than that (a small window, or the sidebar open),
-   show one chart per row, each as wide as the page allows. The rule follows the
-   width of the charts' own area, not of the window, so the sidebar counts. */
+/* The three charts stay side by side, so they can be compared at a glance, down
+   to about 240 px each (the app embedded in a web page, with the sidebar open);
+   CHART_FIT_JS shrinks their labels to match. Only below that is there one
+   chart per row. The rule follows the width of the charts' own area, not of the
+   window, so the sidebar counts. */
 @container (max-width: 900px) {
-  .cmp-grid { grid-template-columns: minmax(0, 1fr); }
-  .cmp-head { min-height: 0; margin-top: 0.6rem; }
+  .cmp-grid { gap: 0.75rem; }
 }
+/* (.cmp-head sits inside its own column's container, so a container rule
+   cannot reach it directly; the grid hands the values down instead.) */
+@container (max-width: 740px) {
+  .cmp-grid { grid-template-columns: minmax(0, 1fr);
+              --cmp-head-min: 0; --cmp-head-gap: 0.6rem; }
+}
+/* A mid-sized window (or an embedded frame): a slimmer sidebar leaves the
+   charts more room. */
+@media (min-width: 768px) and (max-width: 1250px) {
+  .bslib-sidebar-layout { --_sidebar-width: 300px !important; }
+}
+.fullsize-link[hidden] { display: none; }
 @media (max-width: 767.98px) {
-  .cmp-grid { grid-template-columns: minmax(0, 1fr); }
+  .cmp-grid { grid-template-columns: minmax(0, 1fr);
+              --cmp-head-min: 0; --cmp-head-gap: 0.6rem; }
 }
 body { overflow-x: clip; }
 
@@ -592,6 +638,20 @@ body { overflow-x: clip; }
 }
 """
 
+
+# The published app, for the "open full size" link shown when it is embedded.
+FULL_SIZE_URL = "https://wanqingxu-nutrition.github.io/OnTarget-ShinyLive/"
+# ShinyLive always runs the app in a frame of its own page, so the app is
+# embedded in someone else's page when that page is not the top window.
+EMBED_JS = """
+document.addEventListener('DOMContentLoaded', function () {
+  var embedded = false;
+  try { embedded = window.parent !== window.top; } catch (e) { embedded = true; }
+  if (!embedded) return;
+  var links = document.querySelectorAll('.fullsize-link');
+  Array.prototype.forEach.call(links, function (el) { el.hidden = false; });
+});
+"""
 
 # ---------------------------------------------------------------------- UI ----
 app_ui = ui.page_sidebar(
@@ -652,6 +712,10 @@ app_ui = ui.page_sidebar(
         "Last revised: December 15, 2026. Contact: "
         '<a href="mailto:wanqing.xu@tufts.edu">wanqing.xu@tufts.edu</a> or '
         '<a href="mailto:william.masters@tufts.edu">william.masters@tufts.edu</a>'
+        # Shown only when the app is embedded in another page (EMBED_JS).
+        '<span class="fullsize-link" hidden><br>'
+        f'<a href="{FULL_SIZE_URL}" target="_blank" rel="noopener">'
+        "Open the calculator full size in a new tab ↗</a></span>"
         "</div>"
     ),
     ui.HTML('<hr class="rule">'),
@@ -664,6 +728,7 @@ app_ui = ui.page_sidebar(
         ui.tags.script(ui.HTML(
             VIEWPORT_JS.replace("__PHONE_MAX_PX__", str(PHONE_MAX_PX)))),
         ui.tags.script(ui.HTML(CHART_FIT_JS)),
+        ui.tags.script(ui.HTML(EMBED_JS)),
         ui.tags.script(ui.HTML(TABLE_SORT_JS)),
         ui.tags.style(CSS),
     ),
