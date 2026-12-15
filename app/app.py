@@ -1257,13 +1257,24 @@ def server(input, output, session):
 
         if show["chk_comp"]:
             pmap = dict(zip(PRICES["name"], PRICES["price_per_100g"]))
+            # Energy is kcal per 100 g; the HDB group is the label from the food
+            # group workbook: one of the six groups, or "Exclude".
+            kcal_map = dict(zip(CATALOG["name"], CATALOG["Energy"]))
+            grp_map = dict(zip(CATALOG["name"], CATALOG["hdb_group"]))
             rows = []
             for name, g in sorted(act.items(), key=lambda kv: -kv[1]):
                 ppg = pmap.get(name, 0.0)
+                kcal100 = float(kcal_map.get(name) or 0.0)
+                group = (data.hdb_group_of(str(grp_map.get(name, "")), name)
+                         or "Exclude")
                 rows.append({
                     "Food": name,
+                    "HDB food group": group,
                     "Grams/day": f"{g:.1f}",
                     "$/100g": f"${ppg:.2f}",
+                    # A food with no calories has no cost per calorie.
+                    "$/100 kcal": (f"${100 * ppg / kcal100:.2f}"
+                                   if kcal100 > 0 else "—"),
                     "$/day": f"${ppg * g / 100:.2f}",
                 })
             out += [ui.HTML('<hr class="rule">'), section_title("Food Breakdown"),
