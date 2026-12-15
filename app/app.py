@@ -186,11 +186,18 @@ def fig_html(fig, fit: str = "") -> ui.HTML:
     labels reach past its drawing area would otherwise widen the whole page and
     leave the body scrolling sideways.
     """
-    height = fig.layout.height or 420
+    # fit="round" marks a round comparison chart. Its height comes from CSS (a
+    # share of its column's width, see .chart-wrap[data-fit="round"]), so it
+    # grows when it has a whole row to itself. The figure carries no height of
+    # its own: Plotly then draws it at the CSS height the first time, instead
+    # of drawing it small and being resized a moment later.
+    if fit:
+        fig.update_layout(height=None, autosize=True)
+        default_height = "100%"
+    else:
+        default_height = f"{fig.layout.height or 420}px"
     inner = fig.to_html(full_html=False, include_plotlyjs=False,
-                        default_height=f"{height}px", config=CHART_CONFIG)
-    # fit="round" marks a round comparison chart: CHART_FIT_JS then sets its
-    # height from its width, so it grows when it has a whole row to itself.
+                        default_height=default_height, config=CHART_CONFIG)
     attr = f' data-fit="{fit}"' if fit else ""
     return ui.HTML(f'<div class="chart-wrap"{attr}>{inner}</div>')
 
@@ -289,8 +296,17 @@ def expander(title: str, *children, open_: bool = False) -> ui.Tag:
 # User-Agent string.
 VIEWPORT_JS = """
 (function () {
+  // The server only uses the width to choose the phone or the desktop chart
+  // layout, and every report redraws all the charts. So report once, and after
+  // that only when the window crosses that boundary. (bslib fires a synthetic
+  // window "resize" whenever a chart changes height; reporting on each of those
+  // redrew the charts, which changed their height again - an endless loop.)
+  var lastPhone = null;
   function report() {
     if (window.Shiny && Shiny.setInputValue) {
+      var phone = window.innerWidth <= __PHONE_MAX_PX__;
+      if (phone === lastPhone) return;
+      lastPhone = phone;
       Shiny.setInputValue('viewport_w', window.innerWidth, {priority: 'event'});
     }
   }
@@ -343,16 +359,12 @@ CHART_FIT_JS = r"""
       if (!target) return;
       var upd = {};
       if (Math.abs(d._fullLayout.width - target) >= 1) upd.width = target;
-      // A round comparison chart is about as tall as it is wide (within limits):
-      // small in a three-column row, large when it has the row to itself.
+      // A round comparison chart is as tall as its box, and CSS sizes the box
+      // from the column's width: small in a three-column row, large when it
+      // has the row to itself.
       if (w.getAttribute('data-fit') === 'round') {
-        var h = Math.max(320, Math.min(520, Math.round(target * 0.8)));
-        if (Math.abs(d._fullLayout.height - h) >= 1) {
-          upd.height = h;
-          d.style.height = h + 'px';
-          // Plotly's own wrapper div carries the original height too.
-          if (d.parentNode !== w) d.parentNode.style.height = h + 'px';
-        }
+        var h = w.clientHeight;
+        if (h && Math.abs(d._fullLayout.height - h) >= 1) upd.height = h;
       }
       if (!Object.keys(upd).length) return;
       // An explicit width, rather than Plotly's own re-measure, so the chart
@@ -533,6 +545,13 @@ h1.app-title { font-size: 2.1rem; font-weight: 700; margin: 0 0 0.6rem 0; }
    CSS has the final widths the instant the row exists. The breakpoint matches
    the one layout_columns used, so phones still get one chart per row. */
 .cmp-wrap { container-type: inline-size; }
+/* Each chart's height is set here, from the width of its own column, so the
+   space is already the right size before the chart is drawn and nothing below
+   it moves when the charts are redrawn. */
+.cmp-col { container-type: inline-size; min-width: 0; }
+.chart-wrap[data-fit="round"] { height: clamp(320px, 80cqw, 520px);
+                                overflow: hidden; }
+.chart-wrap[data-fit="round"] > div { height: 100%; }
 .cmp-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
             gap: 1.5rem; margin-bottom: 1rem; }
 /* Three charts side by side need about 300 px each to be readable. When the
@@ -642,7 +661,8 @@ app_ui = ui.page_sidebar(
     ui.output_ui("sections"),
     ui.head_content(
         ui.tags.script(src=PLOTLY_JS),
-        ui.tags.script(ui.HTML(VIEWPORT_JS)),
+        ui.tags.script(ui.HTML(
+            VIEWPORT_JS.replace("__PHONE_MAX_PX__", str(PHONE_MAX_PX)))),
         ui.tags.script(ui.HTML(CHART_FIT_JS)),
         ui.tags.script(ui.HTML(TABLE_SORT_JS)),
         ui.tags.style(CSS),
@@ -1009,6 +1029,7 @@ def server(input, output, session):
                             + _html.escape(score).replace("\n", "<br>") + "</div>"),
                     fig_html(black_text(compact_fig(fig, phone)),
                              fit="" if phone else "round"),
+                    class_="cmp-col",
                 ))
             out += [ui.HTML('<hr class="rule">'),
                     section_title("Comparison across Criteria"),
