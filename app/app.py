@@ -447,7 +447,13 @@ TABLE_SORT_JS = r"""
 CSS = r"""
 /* Black body text everywhere, matching the Streamlit theme's textColor. */
 body, .bslib-page-sidebar { color: #000000; }
-.sidebar-intro { font-size: 1.05rem; line-height: 1.5; }
+/* The sidebar's introduction shrinks with the window (vw = 1% of its width),
+   like the indicators on the right, between 0.8rem and its full 1.05rem. */
+.sidebar-intro { font-size: clamp(0.8rem, 1.2vw, 1.05rem); line-height: 1.5; }
+@media (max-width: 767.98px) {
+  /* Below this width the sidebar is a full-width overlay, not a narrow column. */
+  .sidebar-intro { font-size: 0.95rem; }
+}
 /* The line under "Build a daily diet": same font as the paragraph below it. */
 .sidebar-desc { margin: 0 0 0.6rem 0; font-weight: 400; }
 .sidebar-intro ul { margin: 0.35rem 0 0.2rem 0; padding-left: 1.2rem; }
