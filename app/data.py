@@ -173,6 +173,40 @@ def _num(val):
     return None
 
 
+# Display names. data/FoodNames.xlsx lists every food's original name (col A)
+# and the name shown on the page (col B), written general type first
+# ("Beans, pinto, low sodium, Stop & Shop brand") so an alphabetical list groups
+# foods by type. The workbooks above keep the original names; every loader
+# renames through this map, so the catalog, prices and group labels stay joined.
+FOOD_NAMES_XLSX = DATA_DIR / "FoodNames.xlsx"
+_FOOD_NAME_MAP: dict[str, str] | None = None
+
+
+def food_name_map() -> dict[str, str]:
+    """original name -> display name, read once from FoodNames.xlsx."""
+    global _FOOD_NAME_MAP
+    if _FOOD_NAME_MAP is None:
+        raw = pd.read_excel(FOOD_NAMES_XLSX, sheet_name=0, header=0, usecols=[0, 1])
+        raw = raw.dropna(how="any")
+        old = raw.iloc[:, 0].astype(str).str.strip()
+        new = raw.iloc[:, 1].astype(str).str.strip()
+        if new.duplicated().any():
+            raise ValueError(f"{FOOD_NAMES_XLSX.name} gives two foods the same "
+                             f"updated name: {sorted(new[new.duplicated()])}")
+        _FOOD_NAME_MAP = dict(zip(old, new))
+    return _FOOD_NAME_MAP
+
+
+def display_names(names: pd.Series, where: str) -> pd.Series:
+    """Rename a column of original food names; every food must have an entry."""
+    mapping = food_name_map()
+    missing = sorted(set(names) - set(mapping))
+    if missing:
+        raise ValueError(f"{FOOD_NAMES_XLSX.name} has no updated name for these "
+                         f"foods in {where}: {missing}")
+    return names.map(mapping)
+
+
 def _clean_header(h) -> str:
     """Collapse line breaks / repeated spaces: 'PUFA \\n(g)' -> 'PUFA (g)'."""
     return re.sub(r"\s+", " ", str(h)).strip()
@@ -189,7 +223,7 @@ def _read_food_sheet(sheet: str) -> tuple[list[str], pd.DataFrame]:
     names = rows[name_idx].astype(str).str.strip()
     keep = rows[name_idx].notna() & (names != "") & (names != "nan")
     rows = rows[keep].reset_index(drop=True)
-    rows[name_idx] = names[keep].reset_index(drop=True)
+    rows[name_idx] = display_names(names[keep].reset_index(drop=True), sheet)
     return headers, rows
 
 
@@ -220,7 +254,7 @@ def load_food_groups() -> pd.DataFrame:
             raise ValueError(f"Column '{label}' not found in {FOOD_GROUP_XLSX.name}.")
     names = raw[FG_NAME_HEADER].astype(str).str.strip()
     keep = raw[FG_NAME_HEADER].notna() & (names != "") & (names != "nan")
-    out = pd.DataFrame({"name": names[keep]})
+    out = pd.DataFrame({"name": display_names(names[keep], FOOD_GROUP_XLSX.name)})
     for col, label in FOOD_GROUP_COLS.items():
         vals = raw.loc[keep, label]
         out[col] = vals.where(vals.notna(), "").astype(str).str.strip()
@@ -272,7 +306,7 @@ def load_catalog() -> pd.DataFrame:
     # The group file has no separate "Food Category" column any more; the food's
     # category shown on the page is its HEI Category (col B).
     out["food_category"] = out["hei_category"]
-    return out.sort_values("name").reset_index(drop=True)
+    return out.sort_values("name", key=lambda c: c.str.lower()).reset_index(drop=True)
 
 
 def hei_categories(label: str) -> list[str]:

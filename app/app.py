@@ -179,7 +179,7 @@ def black_text(fig):
     return fig
 
 
-def fig_html(fig) -> ui.HTML:
+def fig_html(fig, fit: str = "") -> ui.HTML:
     """Plotly figure -> embeddable HTML (plotly.js comes from the page head).
 
     Each chart sits in its own scroll box: a round chart whose outermost axis
@@ -189,11 +189,9 @@ def fig_html(fig) -> ui.HTML:
     height = fig.layout.height or 420
     inner = fig.to_html(full_html=False, include_plotlyjs=False,
                         default_height=f"{height}px", config=CHART_CONFIG)
-    # The names of the elements already on target, for CHART_FIT_JS to highlight.
-    # Plotly has no per-tick label style, so the page draws the highlight itself.
-    meta = fig.layout.meta
-    labels = list(meta.get("ontarget") or []) if isinstance(meta, dict) else []
-    attr = (f' data-ontarget="{_html.escape(json.dumps(labels))}"') if labels else ""
+    # fit="round" marks a round comparison chart: CHART_FIT_JS then sets its
+    # height from its width, so it grows when it has a whole row to itself.
+    attr = f' data-fit="{fit}"' if fit else ""
     return ui.HTML(f'<div class="chart-wrap"{attr}>{inner}</div>')
 
 
@@ -208,7 +206,10 @@ def table_html(rows, sizer_rows=None) -> ui.HTML:
     df = rows if isinstance(rows, pd.DataFrame) else pd.DataFrame(rows)
     df = df.astype(str)
     esc = _html.escape
-    head = "".join(f"<th>{esc(c)}</th>" for c in df.columns)
+    # Each header is a sort button (see TABLE_SORT_JS): click for ascending
+    # (A to Z, small to large), click again for descending.
+    head = "".join(f'<th title="Click to sort" tabindex="0">{esc(c)}'
+                   '<span class="sort-mark"></span></th>' for c in df.columns)
     body = "".join("<tr>" + "".join(f"<td>{esc(v)}</td>" for v in row) + "</tr>"
                    for row in df.values.tolist())
     for srow in (sizer_rows or []):
@@ -248,16 +249,11 @@ def plain_number(x, digits: int = 2) -> str:
 
 def dot_legend(items) -> ui.HTML:
     """One legend line above a chart: a colored dot before each description."""
-    parts = [f'<span style="color:{c}; font-size:1.2rem; '
-             f'-webkit-text-stroke:0.6px rgba(0,0,0,0.55);">&#9679;</span> {_html.escape(t)}'
+    parts = [f'<span class="dot-item"><span style="color:{c}; font-size:1.2rem; '
+             f'-webkit-text-stroke:0.6px rgba(0,0,0,0.55);">&#9679;</span> '
+             f'{_html.escape(t)}</span>'
              for c, t in items]
     return ui.HTML('<div class="dot-legend">' + "; ".join(parts) + "</div>")
-
-
-def ontarget_note() -> ui.HTML:
-    """Explains the light-green highlight drawn behind on-target chart labels."""
-    return ui.HTML('<div class="dot-legend">Element names highlighted like '
-                   '<span class="hl-sample">this</span> are already on target.</div>')
 
 
 def metric(label: str, value: str, delta: str = "") -> ui.Tag:
@@ -336,59 +332,6 @@ CHART_FIT_JS = r"""
       setTimeout(doFit, ms);
     });
   }
-  // Plotly styles every tick label of an axis the same way, so an individual
-  // label cannot be given its own colour through the figure. The page draws the
-  // highlight instead: a rounded rectangle behind the label's own glyphs, in the
-  // tick's coordinate system, so it follows the label wherever Plotly puts it.
-  var SVGNS = 'http://www.w3.org/2000/svg';
-  var ON_TARGET_FILL = '__ON_TARGET_FILL__';
-  function squash(s) { return String(s).replace(/\s+/g, ''); }
-  function highlight(wrap) {
-    var raw = wrap.getAttribute('data-ontarget');
-    if (!raw) return;
-    var names;
-    try { names = JSON.parse(raw); } catch (e) { return; }
-    var wanted = {};
-    (names || []).forEach(function (n) { wanted[squash(n)] = true; });
-    // Angular labels on the round charts, category labels on the bar charts.
-    var labels = wrap.querySelectorAll(
-      '.angular-axis text, .yaxislayer-above text, .xaxislayer-above text');
-    Array.prototype.forEach.call(labels, function (t) {
-      var tick = t.parentNode;
-      if (!tick) return;
-      var mark = tick.querySelector('rect.on-target-mark');
-      // A wrapped label is several tspans; textContent joins them with no space,
-      // which is why both sides are compared with the whitespace taken out.
-      if (!wanted[squash(t.textContent)]) {
-        // Plotly reuses tick elements, so a label that is no longer on target
-        // can arrive wearing the previous one's highlight.
-        if (mark) tick.removeChild(mark);
-        return;
-      }
-      var box;
-      try { box = t.getBBox(); } catch (e) { return; }
-      if (!box || !box.width) return;
-      if (!mark) {
-        mark = document.createElementNS(SVGNS, 'rect');
-        mark.setAttribute('class', 'on-target-mark');
-        mark.setAttribute('rx', 3);
-        mark.setAttribute('fill', ON_TARGET_FILL);
-        mark.setAttribute('pointer-events', 'none');   // never swallow a hover
-        tick.insertBefore(mark, t);                    // behind the text, not over it
-      }
-      // getBBox is in the text's OWN coordinates, and Plotly puts the placement
-      // transform on the <text> element rather than on the tick group. Without
-      // copying it the highlight lands at the group's origin, not on the label.
-      var tf = t.getAttribute('transform');
-      if (tf) { mark.setAttribute('transform', tf); }
-      else { mark.removeAttribute('transform'); }
-      mark.setAttribute('x', box.x - 3);
-      mark.setAttribute('y', box.y - 1);
-      mark.setAttribute('width', box.width + 6);
-      mark.setAttribute('height', box.height + 2);
-    });
-  }
-
   function doFit() {
     if (!window.Plotly) return;
     var wraps = document.querySelectorAll('.chart-wrap');
@@ -398,14 +341,24 @@ CHART_FIT_JS = r"""
       if (!d._fullLayout) return;                  // not drawn yet
       var target = w.clientWidth;
       if (!target) return;
-      var now = d._fullLayout ? d._fullLayout.width : 0;
-      if (Math.abs(now - target) < 1) return;
+      var upd = {};
+      if (Math.abs(d._fullLayout.width - target) >= 1) upd.width = target;
+      // A round comparison chart is about as tall as it is wide (within limits):
+      // small in a three-column row, large when it has the row to itself.
+      if (w.getAttribute('data-fit') === 'round') {
+        var h = Math.max(320, Math.min(520, Math.round(target * 0.8)));
+        if (Math.abs(d._fullLayout.height - h) >= 1) {
+          upd.height = h;
+          d.style.height = h + 'px';
+          // Plotly's own wrapper div carries the original height too.
+          if (d.parentNode !== w) d.parentNode.style.height = h + 'px';
+        }
+      }
+      if (!Object.keys(upd).length) return;
       // An explicit width, rather than Plotly's own re-measure, so the chart
       // can only ever be exactly as wide as the box it sits in.
-      try { Plotly.relayout(d, {width: target}); } catch (e) { }
+      try { Plotly.relayout(d, upd); } catch (e) { }
     });
-    var marked = document.querySelectorAll('.chart-wrap[data-ontarget]');
-    Array.prototype.forEach.call(marked, highlight);
   }
   var ro = window.ResizeObserver ? new ResizeObserver(fitAll) : null;
   function scan() {
@@ -436,12 +389,67 @@ CHART_FIT_JS = r"""
   // everything already fits, so checking occasionally is cheaper than the bug.
   setInterval(doFit, 2000);
 })();
-""".replace("__ON_TARGET_FILL__", viz.ON_TARGET_FILL)
+"""
 
-CSS = """
+# Click a column header to sort that table by the column: first click ascending
+# (A to Z, or small to large), second click descending. A column whose cells are
+# all numbers ($, %, commas ignored) sorts numerically; cells with no value go
+# last either way. Invisible sizer rows stay at the bottom.
+TABLE_SORT_JS = r"""
+(function () {
+  function num(t) {
+    var c = t.replace(/[$,%\s]/g, '');
+    if (c === '' || !/^[-+]?(\d+\.?\d*|\.\d+)$/.test(c)) return null;
+    return parseFloat(c);
+  }
+  function sortBy(th) {
+    var table = th.closest('table');
+    if (!table || !th.closest('.fit-table')) return;
+    var idx = Array.prototype.indexOf.call(th.parentNode.children, th);
+    var dir = th.getAttribute('data-sort') === 'asc' ? 'desc' : 'asc';
+    Array.prototype.forEach.call(th.parentNode.children, function (h) {
+      h.removeAttribute('data-sort');
+    });
+    th.setAttribute('data-sort', dir);
+    var body = table.tBodies[0];
+    var rows = [], sizers = [];
+    Array.prototype.forEach.call(body.rows, function (r) {
+      (r.classList.contains('sizer') ? sizers : rows).push(r);
+    });
+    var keys = rows.map(function (r) {
+      var t = r.cells[idx] ? r.cells[idx].textContent.trim() : '';
+      return {row: r, text: t, n: num(t), blank: t === '' || t === '—'};
+    });
+    var numeric = keys.every(function (k) { return k.blank || k.n !== null; }) &&
+                  keys.some(function (k) { return k.n !== null; });
+    var sign = dir === 'asc' ? 1 : -1;
+    keys.sort(function (a, b) {
+      if (a.blank !== b.blank) return a.blank ? 1 : -1;
+      if (numeric) return sign * (a.n - b.n);
+      return sign * a.text.localeCompare(b.text, undefined,
+                                         {numeric: true, sensitivity: 'base'});
+    });
+    keys.forEach(function (k) { body.appendChild(k.row); });
+    sizers.forEach(function (r) { body.appendChild(r); });
+  }
+  document.addEventListener('click', function (e) {
+    var th = e.target.closest ? e.target.closest('.fit-table th') : null;
+    if (th) sortBy(th);
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    var th = e.target.closest ? e.target.closest('.fit-table th') : null;
+    if (th) { e.preventDefault(); sortBy(th); }
+  });
+})();
+"""
+
+CSS = r"""
 /* Black body text everywhere, matching the Streamlit theme's textColor. */
 body, .bslib-page-sidebar { color: #000000; }
 .sidebar-intro { font-size: 1.05rem; line-height: 1.5; }
+/* The line under "Build a daily diet": same font as the paragraph below it. */
+.sidebar-desc { margin: 0 0 0.6rem 0; font-weight: 400; }
 .sidebar-intro ul { margin: 0.35rem 0 0.2rem 0; padding-left: 1.2rem; }
 .byline { color: #000000; font-size: 0.9rem; line-height: 1.5; }
 .byline a { text-decoration: underline; color: #000000; }
@@ -449,25 +457,43 @@ body, .bslib-page-sidebar { color: #000000; }
 h1.app-title { font-size: 2.1rem; font-weight: 700; margin: 0 0 0.6rem 0; }
 .section-title { font-size: 1.5rem; font-weight: 600; margin: 0.2rem 0 0.6rem 0; }
 .dot-legend { color: #000000; margin-bottom: 0.3rem; }
-/* The swatch in that legend line, matching viz.ON_TARGET_FILL. */
-.hl-sample { background: __ON_TARGET_FILL__; border-radius: 3px; padding: 0 4px; }
+.dot-legend .dot-item { white-space: nowrap; }
+.cmp-head b { white-space: nowrap; }
 
 /* Headline indicators: large, plain, no box (the app un-boxed these). */
-.metric { padding: 0.2rem 0; }
-.metric-label { font-size: 1.15rem; font-weight: 400; }
-.metric-value { font-size: 2.3rem; font-weight: 400; line-height: 1.2; }
-.metric-delta { font-size: 0.9rem; font-weight: 400; color: #333; }
+/* Always three across, each on one line: the text shrinks with the space it
+   has (cqw = 1% of the row's width) instead of wrapping or stacking. */
+.metric-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+              gap: 0.75rem; container-type: inline-size; }
+.metric { padding: 0.2rem 0; white-space: nowrap; min-width: 0; }
+.metric-label { font-size: clamp(0.7rem, 3.2cqw, 1.15rem); font-weight: 400; }
+.metric-value { font-size: clamp(0.9rem, 4.8cqw, 2.3rem); font-weight: 400;
+                line-height: 1.2; }
+.metric-delta { font-size: clamp(0.62rem, 2.6cqw, 0.9rem); font-weight: 400;
+                color: #333; }
 
 /* Chart picker: the six criterion checkboxes. */
-.chart-picker .form-check-label { font-size: 1.2rem; font-weight: 600; }
-.chart-picker .form-check { padding: 4px 0 4px 1.6em; }
+.chart-picker { display: flex; flex-wrap: wrap; column-gap: 1.6rem; row-gap: 0;
+                margin-bottom: 0.5rem; }
+.chart-picker .shiny-input-container { width: auto; margin-bottom: 0; }
+.chart-picker .form-check-label { font-size: 1.1rem; font-weight: 600;
+                                  white-space: nowrap; }
+.chart-picker .form-check { padding: 4px 0 4px 1.6em; margin-bottom: 0; }
 
 /* Tables size to their contents and scroll sideways rather than squeezing. */
 .fit-table { overflow-x: auto; margin: 0.25rem 0 0.75rem 0; }
 .fit-table table { border-collapse: collapse; width: auto; color: #000; }
 .fit-table th, .fit-table td { text-align: left !important; white-space: nowrap;
   padding: 4px 14px 4px 6px; border-bottom: 1px solid rgba(0,0,0,0.12); }
-.fit-table th { font-weight: 600; background: rgba(0,0,0,0.04); }
+.fit-table th { font-weight: 600; background: rgba(0,0,0,0.04); cursor: pointer;
+                user-select: none; }
+.fit-table th:hover { background: rgba(0,0,0,0.09); }
+/* The sort triangle: faint until its column is the one sorted. */
+.fit-table th .sort-mark { display: inline-block; margin-left: 0.35em;
+                           font-size: 0.7em; opacity: 0.35; }
+.fit-table th .sort-mark::after { content: "\25B2"; }
+.fit-table th[data-sort] .sort-mark { opacity: 1; }
+.fit-table th[data-sort="desc"] .sort-mark::after { content: "\25BC"; }
 .fit-table tr.sizer { visibility: collapse; }
 
 /* Message boxes (st.success / warning / info / error). */
@@ -500,8 +526,17 @@ h1.app-title { font-size: 2.1rem; font-weight: 700; margin: 0 0 0.6rem 0; }
    shrinks it — a visible jump to the right and back on every quantity change.
    CSS has the final widths the instant the row exists. The breakpoint matches
    the one layout_columns used, so phones still get one chart per row. */
+.cmp-wrap { container-type: inline-size; }
 .cmp-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
             gap: 1.5rem; margin-bottom: 1rem; }
+/* Three charts side by side need about 300 px each to be readable. When the
+   space they share is narrower than that (a small window, or the sidebar open),
+   show one chart per row, each as wide as the page allows. The rule follows the
+   width of the charts' own area, not of the window, so the sidebar counts. */
+@container (max-width: 900px) {
+  .cmp-grid { grid-template-columns: minmax(0, 1fr); }
+  .cmp-head { min-height: 0; margin-top: 0.6rem; }
+}
 @media (max-width: 767.98px) {
   .cmp-grid { grid-template-columns: minmax(0, 1fr); }
 }
@@ -510,18 +545,18 @@ body { overflow-x: hidden; }
 /* Phone: the comparison columns stack and each chart gets the full width. */
 @media (max-width: 640px) {
   h1.app-title { font-size: 1.6rem; }
-  .metric-value { font-size: 1.9rem; }
   .cmp-head { min-height: 0; margin-top: 0.6rem; }
 }
-""".replace("__ON_TARGET_FILL__", viz.ON_TARGET_FILL)
+"""
 
 
 # ---------------------------------------------------------------------- UI ----
 app_ui = ui.page_sidebar(
     ui.sidebar(
         ui.h3("Build a daily diet"),
-        ui.h5("\U0001F3AF Manual selection or computerized choice of the lowest "
-              "cost diet meeting health criteria"),
+        ui.tags.p("\U0001F3AF Manual selection or computerized choice of the lowest "
+                  "cost diet meeting health criteria",
+                  class_="sidebar-intro sidebar-desc"),
         ui.HTML(
             '<div class="sidebar-intro">'
             "This diet calculator offers a selection of 93 items sold by Stop &amp; "
@@ -571,7 +606,7 @@ app_ui = ui.page_sidebar(
         "This calculator was built by Wanqing Xu, for use in teaching and research "
         "under the supervision of William Masters at the Friedman School of "
         "Nutrition at Tufts University.<br>"
-        "Last revised: October 28, 2026. Contact: "
+        "Last revised: December 15, 2026. Contact: "
         '<a href="mailto:wanqing.xu@tufts.edu">wanqing.xu@tufts.edu</a> or '
         '<a href="mailto:william.masters@tufts.edu">william.masters@tufts.edu</a>'
         "</div>"
@@ -585,6 +620,7 @@ app_ui = ui.page_sidebar(
         ui.tags.script(src=PLOTLY_JS),
         ui.tags.script(ui.HTML(VIEWPORT_JS)),
         ui.tags.script(ui.HTML(CHART_FIT_JS)),
+        ui.tags.script(ui.HTML(TABLE_SORT_JS)),
         ui.tags.style(CSS),
     ),
     title="OnTarget - Diet Optimizer",
@@ -672,7 +708,8 @@ def server(input, output, session):
         _ = picker_nonce()
         with reactive.isolate():
             chosen = set(diet())
-        remaining = [""] + sorted(n for n in CATALOG["name"] if n not in chosen)
+        remaining = [""] + sorted((n for n in CATALOG["name"] if n not in chosen),
+                                  key=str.lower)
         return ui.TagList(
             ui.HTML(f'<div class="caption">{len(CATALOG)} foods available. '
                     "Pick items and enter grams per day.</div>"),
@@ -854,11 +891,13 @@ def server(input, output, session):
                                 "foods, or by using the \U0001F3AF optimizer.")
         kcal = scoring.total_calories(CATALOG, act)
         cost = scoring.total_cost(CATALOG, PRICES, act)
-        return ui.layout_columns(
+        # A plain 3-column grid, not ui.layout_columns, which stacks the three
+        # indicators on a narrow page; these stay side by side at every width.
+        return ui.tags.div(
             metric("Calories", f"{kcal:.0f} kcal", f"{kcal - CAL_TARGET:+.0f} vs target"),
             metric("Food Diversity", f"{len(act)} items"),
             metric("Cost", f"${cost:.2f} / day"),
-            col_widths=[4, 4, 4],
+            class_="metric-row",
         )
 
     @render.ui
@@ -870,10 +909,10 @@ def server(input, output, session):
             section_title("\U0001F4CA Charts to display"),
             ui.HTML('<div class="caption">Check or uncheck each criterion to show '
                     "its attributes</div>"),
-            ui.layout_columns(
+            ui.tags.div(
                 *[ui.input_checkbox(key, lbl, value=default)
                   for key, lbl, default in CHART_KEYS],
-                col_widths=[4, 4, 4, 4, 4, 4], class_="chart-picker",
+                class_="chart-picker",
             ),
         )
 
@@ -944,12 +983,13 @@ def server(input, output, session):
                     # the three charts start at the same level.
                     ui.HTML(f'<div class="cmp-head"><b>{_html.escape(title)}</b><br>'
                             + _html.escape(score).replace("\n", "<br>") + "</div>"),
-                    fig_html(black_text(compact_fig(fig, phone))),
+                    fig_html(black_text(compact_fig(fig, phone)),
+                             fit="" if phone else "round"),
                 ))
             out += [ui.HTML('<hr class="rule">'),
                     section_title("Comparison across Criteria"),
-                    ontarget_note(),
-                    ui.tags.div(*cols, class_="cmp-grid")]
+                    ui.tags.div(ui.tags.div(*cols, class_="cmp-grid"),
+                                class_="cmp-wrap")]
 
         if show["chk_cal"]:
             out += [ui.HTML('<hr class="rule">'), section_title("Calories"),
@@ -972,7 +1012,6 @@ def server(input, output, session):
                 section_title("Healthy Eating Index Components"),
                 dot_legend([(viz.OK_COLOR, "Green dot: full score"),
                             (viz.EXCESSIVE_COLOR, "Red dot: 0 points")]),
-                ontarget_note(),
                 fig_html(black_text(round_fig(
                     viz.hei_anti_spider(hei_comps, HEI_BOUNDS), phone))),
                 expander("HEI components in table view, based on HEI-2020",
@@ -997,7 +1036,6 @@ def server(input, output, session):
                 dot_legend([(viz.OK_COLOR, "Green dot: adequate"),
                             (viz.DEFICIENT_COLOR, "Blue dot: deficient"),
                             (viz.EXCESSIVE_COLOR, "Red dot: excessive")]),
-                ontarget_note(),
                 fig_html(black_text(round_fig(
                     with_title(viz.nutrient_anti_spider(dri_rows), dri_score_text), phone))),
                 expander("DRI components in table view, based on the 2011 version",
@@ -1030,7 +1068,6 @@ def server(input, output, session):
                     (viz.OK_COLOR, "Green dot: at or above the calorie target of this food group"),
                     (viz.EXCESSIVE_COLOR, "Red dot: no calorie intake from this food group"),
                 ]),
-                ontarget_note(),
                 fig_html(black_text(round_fig(viz.hdb_bullseye(hdb), phone))),
             ]
 
