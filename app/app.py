@@ -546,7 +546,25 @@ h1.app-title { font-size: 2.1rem; font-weight: 700; margin: 0 0 0.6rem 0; }
 @media (max-width: 767.98px) {
   .cmp-grid { grid-template-columns: minmax(0, 1fr); }
 }
-body { overflow-x: hidden; }
+body { overflow-x: clip; }
+
+/* The sidebar stays on screen and scrolls on its own, so the food cart can be
+   kept beside the charts while the page is scrolled. Only when the sidebar is a
+   column next to the page; below 768 px it is an overlay and keeps its own
+   behaviour. (body uses overflow-x: clip, not hidden: hidden would make body a
+   scroll container and stop position: sticky from following the window.) */
+@media (min-width: 768px) {
+  .bslib-sidebar-layout > .sidebar {
+    position: sticky; top: 0; align-self: start;
+    height: 100vh; max-height: 100vh;
+  }
+  .bslib-sidebar-layout > .sidebar > .sidebar-content {
+    height: 100%; overflow-y: auto; overscroll-behavior: contain;
+    /* At the very top of the page the title bar pushes the sidebar's last
+       60 px below the window; this keeps the last food row reachable. */
+    padding-bottom: 4.5rem;
+  }
+}
 
 /* Phone: the comparison columns stack and each chart gets the full width. */
 @media (max-width: 640px) {
