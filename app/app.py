@@ -69,14 +69,14 @@ RANK_LABELS = ["Choose one criterion",
                "Choose a third criterion (optional)"]
 
 # Charts shown by default (and after each calculation): Comparison across Criteria
-# and List of Food Items.
+# and Food Breakdown.
 CHART_KEYS = [
     ("chk_cmp", "Comparison across Criteria", True),
     ("chk_cal", "Calories", False),
     ("chk_hei", "HEI", False),
     ("chk_dri", "DRI", False),
     ("chk_hdb", "HDB", False),
-    ("chk_comp", "List of Food Items", True),
+    ("chk_comp", "Food Breakdown", True),
 ]
 
 PHONE_MAX_PX = 640          # same breakpoint the Streamlit app's phone CSS uses
@@ -1411,7 +1411,7 @@ def server(input, output, session):
                                    if kcal100 > 0 else "—"),
                     "$/day": f"${ppg * g / 100:.2f}",
                 })
-            out += [ui.HTML('<hr class="rule">'), section_title("List of Food Items"),
+            out += [ui.HTML('<hr class="rule">'), section_title("Food Breakdown"),
                     table_html(rows)]
 
         return ui.TagList(*out)
