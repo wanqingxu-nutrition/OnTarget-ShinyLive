@@ -482,6 +482,125 @@ TABLE_SORT_JS = r"""
 })();
 """
 
+# Columns behave as in a spreadsheet. A table that is wider than its space has
+# its widest column(s) narrowed until it fits, and the text that no longer fits
+# is simply cut off at the cell's edge (never wrapped). Drag the right edge of a
+# column header to make that column wider or narrower; double-click the edge to
+# fit the column to its longest entry. Hovering a cell shows its full text.
+TABLE_RESIZE_JS = r"""
+(function () {
+  var MIN_W = 48;        // a dragged column can get this narrow
+  var FIT_MIN_W = 110;   // automatic fitting never narrows a column below this
+  function apply(table) {
+    var st = table.__cols, total = 0;
+    st.w.forEach(function (w, i) { st.cols[i].style.width = w + 'px'; total += w; });
+    table.style.width = total + 'px';
+  }
+  function fit(table) {
+    var st = table.__cols;
+    if (!st || st.user) return;          // the reader set widths: keep them
+    var box = table.parentNode.clientWidth;
+    if (!box) return;
+    var w = st.nat.slice();
+    var over = w.reduce(function (a, b) { return a + b; }, 0) - box;
+    for (var k = 0; k < w.length && over > 0.5; k++) {
+      var i = w.indexOf(Math.max.apply(null, w));
+      var cut = Math.min(over, Math.max(0, w[i] - FIT_MIN_W));
+      if (cut <= 0) break;
+      w[i] -= cut; over -= cut;
+    }
+    st.w = w;
+    apply(table);
+  }
+  function setup(table) {
+    if (table.__cols || table.offsetParent === null) return;   // done, or hidden
+    var ths = table.tHead ? table.tHead.rows[0].cells : [];
+    if (!ths.length) return;
+    // Natural widths, measured before the layout is fixed.
+    var nat = Array.prototype.map.call(ths, function (th) {
+      return Math.ceil(th.getBoundingClientRect().width);
+    });
+    var group = document.createElement('colgroup'), cols = [];
+    Array.prototype.forEach.call(ths, function (th, i) {
+      var c = document.createElement('col');
+      group.appendChild(c); cols.push(c);
+      var grip = document.createElement('span');
+      grip.className = 'col-grip';
+      grip.title = 'Drag to resize; double-click to fit';
+      grip.setAttribute('data-col', i);
+      th.appendChild(grip);
+    });
+    table.insertBefore(group, table.firstChild);
+    Array.prototype.forEach.call(table.querySelectorAll('tbody td'), function (td) {
+      td.title = td.textContent;
+    });
+    table.__cols = {nat: nat, w: nat.slice(), cols: cols, user: false};
+    table.classList.add('sized');
+    fit(table);
+  }
+  var timer = null;
+  function scan() {
+    clearTimeout(timer);
+    timer = setTimeout(function () {
+      var tables = document.querySelectorAll('.fit-table table');
+      Array.prototype.forEach.call(tables, function (t) {
+        if (t.__cols) fit(t); else setup(t);
+      });
+    }, 60);
+  }
+  if (window.MutationObserver) {
+    new MutationObserver(scan).observe(document.documentElement,
+                                       {childList: true, subtree: true});
+  }
+  window.addEventListener('load', scan);
+  window.addEventListener('resize', scan);
+  document.addEventListener('toggle', scan, true);
+  document.addEventListener('transitionend', scan, true);
+
+  // Dragging a column edge.
+  var drag = null;
+  document.addEventListener('pointerdown', function (e) {
+    var grip = e.target.closest ? e.target.closest('.col-grip') : null;
+    if (!grip) return;
+    var table = grip.closest('table');
+    if (!table || !table.__cols) return;
+    var i = +grip.getAttribute('data-col');
+    drag = {table: table, i: i, x: e.clientX, w: table.__cols.w[i]};
+    document.body.classList.add('col-resizing');
+    try { grip.setPointerCapture(e.pointerId); } catch (err) { }
+    e.preventDefault();
+  });
+  document.addEventListener('pointermove', function (e) {
+    if (!drag) return;
+    var st = drag.table.__cols;
+    st.user = true;
+    st.w[drag.i] = Math.max(MIN_W, Math.round(drag.w + e.clientX - drag.x));
+    apply(drag.table);
+  });
+  function endDrag() {
+    if (!drag) return;
+    drag = null;
+    document.body.classList.remove('col-resizing');
+  }
+  document.addEventListener('pointerup', endDrag);
+  document.addEventListener('pointercancel', endDrag);
+  // A click on the edge is never a request to sort the column.
+  document.addEventListener('click', function (e) {
+    if (e.target.closest && e.target.closest('.col-grip')) e.stopPropagation();
+  }, true);
+  document.addEventListener('dblclick', function (e) {
+    var grip = e.target.closest ? e.target.closest('.col-grip') : null;
+    if (!grip) return;
+    var table = grip.closest('table');
+    if (!table || !table.__cols) return;
+    var i = +grip.getAttribute('data-col');
+    table.__cols.user = true;
+    table.__cols.w[i] = table.__cols.nat[i];
+    apply(table);
+  });
+})();
+"""
+
 CSS = r"""
 /* Black body text everywhere, matching the Streamlit theme's textColor. */
 body, .bslib-page-sidebar { color: #000000; }
@@ -539,6 +658,20 @@ h1.app-title { font-size: 2.1rem; font-weight: 700; margin: 0 0 0.6rem 0; }
 .fit-table th[data-sort] .sort-mark { opacity: 1; }
 .fit-table th[data-sort="desc"] .sort-mark::after { content: "\25BC"; }
 .fit-table tr.sizer { visibility: collapse; }
+/* Spreadsheet-style columns (TABLE_RESIZE_JS): fixed widths, text cut off at
+   the cell's edge, and a grip on each header's right edge to drag. */
+.fit-table table.sized { table-layout: fixed; }
+.fit-table table.sized th, .fit-table table.sized td {
+  overflow: hidden; text-overflow: clip; }
+/* A faint line between columns, so cut-off text does not run into its
+   neighbour. */
+.fit-table table.sized td { border-right: 1px solid rgba(0,0,0,0.12); }
+.fit-table th { position: relative; }
+.fit-table th .col-grip { position: absolute; top: 0; right: 0; bottom: 0;
+  width: 9px; cursor: col-resize; touch-action: none;
+  border-right: 2px solid rgba(0,0,0,0.18); }
+.fit-table th .col-grip:hover { border-right-color: rgba(0,0,0,0.6); }
+body.col-resizing { cursor: col-resize; user-select: none; }
 
 /* Message boxes (st.success / warning / info / error). */
 .note { padding: 0.65rem 0.9rem; border-radius: 0.4rem; margin: 0.5rem 0 0.9rem 0;
@@ -730,6 +863,7 @@ app_ui = ui.page_sidebar(
         ui.tags.script(ui.HTML(CHART_FIT_JS)),
         ui.tags.script(ui.HTML(EMBED_JS)),
         ui.tags.script(ui.HTML(TABLE_SORT_JS)),
+        ui.tags.script(ui.HTML(TABLE_RESIZE_JS)),
         ui.tags.style(CSS),
     ),
     title="OnTarget - Diet Optimizer",
